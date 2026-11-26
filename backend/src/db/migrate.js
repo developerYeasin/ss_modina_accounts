@@ -19,6 +19,8 @@ const ADDED_COLUMNS = [
   ['stock_adjustments', 'rate', 'DECIMAL(14,2) NOT NULL DEFAULT 0 AFTER type'],
   ['stock_adjustments', 'amount', 'DECIMAL(14,2) NOT NULL DEFAULT 0 AFTER rate'],
   ['stock_adjustments', 'payment_id', 'CHAR(24) NULL AFTER amount'],
+  // ক্রয়ে একাধিক আইটেম — বিক্রয় মেমোর মতো (name, quantity, unit, rate)।
+  ['purchases', 'items_json', 'LONGTEXT NULL AFTER material'],
 ];
 
 async function addMissingColumns(conn) {

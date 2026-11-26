@@ -9,7 +9,7 @@ import {
 } from '@/components/ui';
 import { useToast } from '@/components/ui/toast';
 import { PageHeader, SearchInput, DataTable, StatCard, UNITS } from '@/components/shared';
-import { bnDate, downloadCsv, isoDate, money, num, sum } from '@/lib/utils';
+import { bnDate, downloadCsv, isoDate, money, num, sum, parseJson } from '@/lib/utils';
 import { useSettings } from '@/hooks/useSettings';
 
 export default function Purchases() {
@@ -97,8 +97,13 @@ export default function Purchases() {
             <span className="font-medium">{p.material || '—'}</span>
           ) },
           { key: 'supplier_name', label: 'সরবরাহকারী', render: (p) => p.supplier_name || '—' },
-          { key: 'quantity', label: 'পরিমাণ', align: 'right', render: (p) => `${p.quantity} ${p.unit}` },
-          { key: 'unit_cost', label: 'দর', align: 'right', render: (p) => money(p.unit_cost, currency) },
+          { key: 'quantity', label: 'পরিমাণ', align: 'right', render: (p) => {
+            const n = parseJson(p.items_json, []).length;
+            return n > 1 ? `${n} আইটেম` : `${p.quantity} ${p.unit}`;
+          } },
+          { key: 'unit_cost', label: 'দর', align: 'right', render: (p) => (
+            parseJson(p.items_json, []).length > 1 ? '—' : money(p.unit_cost, currency)
+          ) },
           { key: 'total_cost', label: 'মোট', align: 'right', render: (p) => (
             <span className="num font-medium">{money(p.total_cost, currency)}</span>
           ) },
@@ -180,10 +185,27 @@ export default function Purchases() {
   );
 }
 
+const blankItem = () => ({ name: '', quantity: '', unit: 'ft', rate: '' });
+
 const blankPurchase = () => ({
-  supplier_id: '', date: isoDate(), material: '', quantity: 0, unit: 'ft',
-  unit_cost: 0, paid: 0, notes: '', branch_id: '',
+  supplier_id: '', date: isoDate(), items: [blankItem()],
+  paid: 0, notes: '', branch_id: '',
 });
+
+// বিদ্যমান ক্রয় → ফর্মের আইটেম তালিকা। পুরনো একক-আইটেম ক্রয়ও সম্পাদনা করা যায়।
+function seedItems(purchase) {
+  const saved = parseJson(purchase?.items_json, []);
+  if (saved.length) {
+    return saved.map((it) => ({
+      name: it.name || '', quantity: it.quantity ?? '',
+      unit: it.unit || 'ft', rate: it.rate ?? '',
+    }));
+  }
+  return [{
+    name: purchase?.material || '', quantity: purchase?.quantity ?? '',
+    unit: purchase?.unit || 'ft', rate: purchase?.unit_cost ?? '',
+  }];
+}
 
 function PurchaseDialog({ open, onClose, suppliers, onSaved, purchase }) {
   const { toast } = useToast();
@@ -199,25 +221,42 @@ function PurchaseDialog({ open, onClose, suppliers, onSaved, purchase }) {
     setLastKey(key);
     if (open) {
       setForm(isEdit ? {
-        ...blankPurchase(), ...purchase,
+        ...blankPurchase(),
         supplier_id: purchase.supplier_id || '', branch_id: purchase.branch_id || '',
-        notes: purchase.notes || '',
+        date: isoDate(purchase.date), paid: purchase.paid ?? 0,
+        notes: purchase.notes || '', items: seedItems(purchase),
       } : blankPurchase());
     }
   }
 
-  const total = num(form.quantity) * num(form.unit_cost);
-  const set = (key, value) => setForm((f) => ({ ...f, [key]: value }));
+  const set = (k, value) => setForm((f) => ({ ...f, [k]: value }));
+  const setItem = (i, k, value) => setForm((f) => ({
+    ...f, items: f.items.map((it, idx) => (idx === i ? { ...it, [k]: value } : it)),
+  }));
+  const addItem = () => setForm((f) => ({ ...f, items: [...f.items, blankItem()] }));
+  const removeItem = (i) => setForm((f) => ({
+    ...f, items: f.items.length > 1 ? f.items.filter((_, idx) => idx !== i) : f.items,
+  }));
+
+  const lineTotal = (it) => num(it.quantity) * num(it.rate);
+  const total = sum(form.items, lineTotal);
 
   async function save() {
-    if (!form.material.trim()) {
-      toast({ title: 'ম্যাটেরিয়ালের নাম দিন', variant: 'destructive' });
+    const items = form.items
+      .map((it) => ({ ...it, name: it.name.trim() }))
+      .filter((it) => it.name || num(it.quantity) || num(it.rate));
+    if (!items.length || items.some((it) => !it.name)) {
+      toast({ title: 'প্রতিটি আইটেমের নাম দিন', variant: 'destructive' });
       return;
     }
     setBusy(true);
     try {
-      if (isEdit) await PurchasesApi.update(purchase.id, form);
-      else await PurchasesApi.create(form);
+      const payload = {
+        supplier_id: form.supplier_id, date: form.date, branch_id: form.branch_id,
+        paid: num(form.paid), notes: form.notes, items,
+      };
+      if (isEdit) await PurchasesApi.update(purchase.id, payload);
+      else await PurchasesApi.create(payload);
       toast({ title: isEdit ? 'ক্রয় সংশোধন হয়েছে' : 'ক্রয় সংরক্ষিত হয়েছে' });
       onSaved();
     } catch (err) {
@@ -250,27 +289,52 @@ function PurchaseDialog({ open, onClose, suppliers, onSaved, purchase }) {
         <Field label="তারিখ">
           <Input type="date" value={form.date} onChange={(e) => set('date', e.target.value)} />
         </Field>
-        <Field label="ম্যাটেরিয়াল" required className="sm:col-span-2">
-          <Input value={form.material} onChange={(e) => set('material', e.target.value)} autoFocus />
-        </Field>
-        <Field label="পরিমাণ">
-          <Input
-            type="number" step="0.01" min="0" value={form.quantity}
-            onChange={(e) => set('quantity', e.target.value)}
-          />
-        </Field>
-        <Field label="একক">
-          <Select value={form.unit} onChange={(e) => set('unit', e.target.value)}>
-            {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
-            <option value="pc">pc</option>
-          </Select>
-        </Field>
-        <Field label="একক দর">
-          <Input
-            type="number" step="0.01" min="0" value={form.unit_cost}
-            onChange={(e) => set('unit_cost', e.target.value)}
-          />
-        </Field>
+
+        <div className="sm:col-span-2">
+          <div className="mb-1 flex items-center justify-between">
+            <span className="text-sm font-medium">আইটেম</span>
+            <Button type="button" variant="outline" size="sm" onClick={addItem}>
+              <Plus className="h-4 w-4" /> আইটেম যোগ
+            </Button>
+          </div>
+          <div className="space-y-2">
+            {form.items.map((it, i) => (
+              <div key={i} className="grid grid-cols-[1fr_auto] items-start gap-2 rounded-lg border p-2 sm:grid-cols-[2fr_1fr_1fr_1fr_auto]">
+                <Input
+                  placeholder="ম্যাটেরিয়াল / আইটেম"
+                  value={it.name}
+                  onChange={(e) => setItem(i, 'name', e.target.value)}
+                  autoFocus={i === 0}
+                />
+                <Input
+                  type="number" step="0.01" min="0" placeholder="পরিমাণ"
+                  value={it.quantity} onChange={(e) => setItem(i, 'quantity', e.target.value)}
+                />
+                <Select value={it.unit} onChange={(e) => setItem(i, 'unit', e.target.value)}>
+                  {UNITS.map((u) => <option key={u} value={u}>{u}</option>)}
+                  <option value="pc">pc</option>
+                </Select>
+                <Input
+                  type="number" step="0.01" min="0" placeholder="দর"
+                  value={it.rate} onChange={(e) => setItem(i, 'rate', e.target.value)}
+                />
+                <div className="flex items-center gap-1">
+                  <span className="num hidden w-20 text-right text-sm text-muted-foreground sm:inline">
+                    {money(lineTotal(it), currency)}
+                  </span>
+                  <Button
+                    type="button" variant="ghost" size="icon" aria-label="আইটেম মুছুন"
+                    disabled={form.items.length === 1}
+                    onClick={() => removeItem(i)}
+                  >
+                    <Trash2 className="h-4 w-4 text-destructive" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
         <Field label="পরিশোধ">
           <Input
             type="number" step="0.01" min="0" value={form.paid}

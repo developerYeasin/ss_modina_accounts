@@ -227,6 +227,7 @@ CREATE TABLE IF NOT EXISTS purchases (
   branch_name   VARCHAR(190) NULL,
   date          DATE NOT NULL,
   material      VARCHAR(190) NULL,
+  items_json    LONGTEXT NULL,
   quantity      DECIMAL(14,3) NOT NULL DEFAULT 0,
   unit          VARCHAR(20) NOT NULL DEFAULT 'ft',
   unit_cost     DECIMAL(14,2) NOT NULL DEFAULT 0,

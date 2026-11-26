@@ -134,7 +134,7 @@ const registry = {
     search: ['material', 'supplier_name'],
     fields: {
       supplier_id: S, supplier_name: S, branch_id: S, branch_name: S, date: D,
-      material: S, quantity: N, unit: S, unit_cost: N, total_cost: N, paid: N,
+      material: S, items_json: J, quantity: N, unit: S, unit_cost: N, total_cost: N, paid: N,
       due: N, notes: S,
     },
   },

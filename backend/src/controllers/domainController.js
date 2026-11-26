@@ -197,7 +197,39 @@ const updatePurchase = asyncH(async (req, res) => {
 
 async function purchaseTotals(input) {
   const data = { ...input };
-  const total = Number(data.quantity || 0) * Number(data.unit_cost || 0);
+
+  // একাধিক আইটেম এলে (বিক্রয় মেমোর মতো) মোট সেগুলোর যোগফল থেকেই আসে।
+  const items = (() => {
+    const raw = data.items ?? data.items_json;
+    if (Array.isArray(raw)) return raw;
+    try { return JSON.parse(raw || '[]'); } catch { return []; }
+  })().filter((it) => it && (it.name || Number(it.quantity) || Number(it.rate)));
+
+  let total;
+  if (items.length) {
+    const clean = items.map((it) => {
+      const quantity = Number(it.quantity) || 0;
+      const rate = Number(it.rate) || 0;
+      return {
+        name: String(it.name || '').trim(),
+        quantity,
+        unit: String(it.unit || 'ft'),
+        rate: Math.round(rate * 100) / 100,
+        amount: Math.round(quantity * rate * 100) / 100,
+      };
+    });
+    data.items_json = JSON.stringify(clean);
+    total = clean.reduce((a, it) => a + it.amount, 0);
+    // তালিকা ও লেজারে দেখানোর জন্য সারাংশ।
+    data.material = clean[0].name + (clean.length > 1 ? ` + আরও ${clean.length - 1}` : '');
+    data.quantity = clean.reduce((a, it) => a + it.quantity, 0);
+    data.unit = clean[0].unit;
+    data.unit_cost = 0;
+  } else {
+    data.items_json = null;
+    total = Number(data.quantity || 0) * Number(data.unit_cost || 0);
+  }
+
   data.total_cost = Math.round(total * 100) / 100;
   data.due = Math.round((total - Number(data.paid || 0)) * 100) / 100;
   if (data.supplier_id) {
@@ -236,11 +268,16 @@ const supplierDetail = asyncH(async (req, res) => {
 
   const entries = [
     ...purchases.flatMap((p) => {
+      const itemCount = (() => {
+        try { return JSON.parse(p.items_json || '[]').length; } catch { return 0; }
+      })();
       const rows = [{
         date: p.date,
         type: 'purchase',
         ref: p.material || '',
-        description: `${p.quantity} ${p.unit} × ${Number(p.unit_cost)}`,
+        description: itemCount > 1
+          ? `${itemCount} আইটেম`
+          : `${p.quantity} ${p.unit} × ${Number(p.unit_cost)}`,
         debit: Number(p.total_cost),
         credit: 0,
         source_id: p.id,
